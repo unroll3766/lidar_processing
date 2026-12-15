@@ -36,12 +36,61 @@ RAW_FIELD_MAP = {
 }
 
 
+def grid_normals(local_xyz: np.ndarray, row: np.ndarray, col: np.ndarray) -> np.ndarray:
+    """Per-point surface normals from the scan's structured row/column grid.
+
+    For each point, tangents are the differences to the neighboring grid points
+    in the row and column directions; the normal is their cross product,
+    oriented toward the scanner (the local-frame origin). Points without both
+    neighbors get NaN. local_xyz must be in the scan's local Cartesian frame.
+    """
+    n = len(local_xyz)
+    normals = np.full((n, 3), np.nan)
+    ncols = int(col.max()) + 1
+    keys = row.astype(np.int64) * ncols + col.astype(np.int64)
+    order = np.argsort(keys, kind="stable")
+    sorted_keys = keys[order]
+
+    def neighbor(delta: int) -> np.ndarray:
+        """Index of the grid neighbor at key+delta, or -1 if absent."""
+        pos = np.searchsorted(sorted_keys, keys + delta)
+        pos_clipped = np.minimum(pos, n - 1)
+        found = (pos < n) & (sorted_keys[pos_clipped] == keys + delta)
+        return np.where(found, order[pos_clipped], -1)
+
+    col_next = neighbor(1)
+    col_prev = neighbor(-1)
+    row_next = neighbor(ncols)
+    row_prev = neighbor(-ncols)
+    t_col = np.full((n, 3), np.nan)
+    t_row = np.full((n, 3), np.nan)
+    has_cn, has_cp = col_next >= 0, col_prev >= 0
+    t_col[has_cn] = local_xyz[col_next[has_cn]] - local_xyz[has_cn]
+    t_col[has_cp & ~has_cn] = local_xyz[has_cp & ~has_cn] - local_xyz[col_prev[has_cp & ~has_cn]]
+    has_rn, has_rp = row_next >= 0, row_prev >= 0
+    t_row[has_rn] = local_xyz[row_next[has_rn]] - local_xyz[has_rn]
+    t_row[has_rp & ~has_rn] = local_xyz[has_rp & ~has_rn] - local_xyz[row_prev[has_rp & ~has_rn]]
+
+    both = ~np.isnan(t_col[:, 0]) & ~np.isnan(t_row[:, 0])
+    nrm = np.cross(t_col[both], t_row[both])
+    length = np.linalg.norm(nrm, axis=1)
+    ok = length > 0
+    nrm[ok] /= length[ok, None]
+    # orient toward the scanner (local origin): normal should oppose the
+    # point's direction from the scanner
+    flip = np.einsum("ij,ij->i", nrm, local_xyz[both]) > 0
+    nrm[flip] *= -1
+    normals[both] = nrm
+    return normals
+
+
 def read_e57_scans(path: str | Path, uid_prefix: str | None = None) -> list[dict]:
     """Read every scan position in an E57 with pye57.
 
-    Returns a list of {"index", "uid", "position", "xyz", "extra"} dicts.
-    The UID is auto-assigned as <uid_prefix>_scan_<index:03d>; position is the
-    scanner pose translation (the true sensor origin).
+    Returns a list of {"index", "uid", "position", "xyz", "normals", "extra"}
+    dicts. The UID is auto-assigned as <uid_prefix>_scan_<index:03d>; position
+    is the scanner pose translation (the true sensor origin). Points and
+    normals are in global coordinates (scan pose applied).
     """
     import pye57
 
@@ -59,13 +108,16 @@ def read_e57_scans(path: str | Path, uid_prefix: str | None = None) -> list[dict
         local = np.column_stack(
             [np.asarray(raw[k], dtype=np.float64)[valid] for k in ("cartesianX", "cartesianY", "cartesianZ")]
         )
+        normals_local = grid_normals(local, np.asarray(raw["rowIndex"])[valid], np.asarray(raw["columnIndex"])[valid])
         xyz = (rotation @ local.T).T + translation
+        normals = (rotation @ normals_local.T).T
         extra = {name: np.asarray(raw[field])[valid] for field, name in RAW_FIELD_MAP.items()}
         scans.append({
             "index": i,
             "uid": f"{prefix}_scan_{i:03d}",
             "position": translation,
             "xyz": xyz,
+            "normals": normals,
             "extra": extra,
         })
     e57.close()
@@ -186,6 +238,10 @@ def process_scan(
     print(f"[{uid}] voxel downsample {len(xyz)} pts at {pc_resolution} m", file=sys.stderr)
     xyz_ds, keep = voxel_downsample(xyz, pc_resolution)
     extra_ds = {name: values[keep] for name, values in scan["extra"].items()}
+    normals = scan["normals"][keep]
+    extra_ds["NormalX"] = normals[:, 0]
+    extra_ds["NormalY"] = normals[:, 1]
+    extra_ds["NormalZ"] = normals[:, 2]
     save_laz(out_dir / f"{uid}_downsampled.laz", xyz_ds, extra_ds)
 
     print(f"[{uid}] occlusion grid at {occ_voxel_size} m voxels", file=sys.stderr)
@@ -205,6 +261,7 @@ def process_scan(
         "n_downsampled": int(len(xyz_ds)),
         "n_occupied_voxels": int(len(occupied)),
         "n_empty_voxels": int(len(empty)),
+        "n_with_normals": int(np.isfinite(normals[:, 0]).sum()),
         "pc_resolution": pc_resolution,
         "occ_voxel_size": occ_voxel_size,
         "bbox_min": bbox_min.tolist(),

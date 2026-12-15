@@ -81,6 +81,13 @@
   writer) from LAS 1.2 to LAS 1.4 (point format 3, valid in 1.4). Verified:
   roundtrip write/read reports version 1.4 with extra dims intact; stage 1
   re-run on the project E57 produces LAS 1.4 outputs for all 5 scans.
+- 2026-12-14: Stage 1 now computes structured-grid surface normals at full
+  resolution (grid_normals: row/col neighbor cross products in the local
+  frame, rotated to global by the scan pose, oriented toward the scanner;
+  NaN where grid neighbors are missing). Stage 1 re-run on the project E57:
+  NormalX/Y/Z present in all 5 output .laz files; scan_000 has 149,166 valid
+  normals of 185,834 downsampled pts, all unit length (|n| min/max 1.0000),
+  100% oriented toward the scanner position.
 - 2026-12-14: Section 1 per-scan pipeline ran end-to-end on the project E57
   input (read-only) via
   `python -m lidar_processing.scan ... --pc-resolution 0.25 --occ-voxel-size 1.0`

@@ -8,6 +8,8 @@ Defaults: point cloud voxel downsample 0.01 m, occlusion grid 0.10 m.
 - [x] Voxel downsample to user-chosen resolution (default 0.01 m)
 - [x] Occlusion check with OctoMap at user-chosen voxel size (default 0.10 m)
 - [x] Save voxel grid with occupied, empty, and unknown voxels
+- [x] Structured-grid surface normals (RowIndex/ColumnIndex cross product) at
+      full resolution, oriented toward the scanner, saved as NormalX/Y/Z
 
 ## 2. Scan-scan registration
 - [x] Pick anchor: scan closest to the average of all scan positions
