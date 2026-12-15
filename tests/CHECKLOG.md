@@ -88,6 +88,16 @@
   NormalX/Y/Z present in all 5 output .laz files; scan_000 has 149,166 valid
   normals of 185,834 downsampled pts, all unit length (|n| min/max 1.0000),
   100% oriented toward the scanner position.
+- 2026-12-14: Added tests/test_pipeline.py (stdlib unittest, synthetic data
+  only): 12 tests covering voxel_downsample (uniqueness, keep indices, int64
+  overflow guard), grid_normals (unit length, scanner orientation, NaN for
+  isolated points), grid comparison tiebreaks + random tie, closest_tls
+  nearer/tie->later, crop_plot shapes, apply_transform, translation-only ICP
+  shift recovery, PDAL ICP small rigid recovery, LAS 1.4 + extra-dim roundtrip.
+  `python -m unittest discover -s tests` -> 12 tests, OK (12.8 s). Two initial
+  failures were wrong test expectations (corner points do get one-sided
+  tangents; second-order curvature in the synthetic surface), fixed in the
+  tests, not the code.
 - 2026-12-14: Section 1 per-scan pipeline ran end-to-end on the project E57
   input (read-only) via
   `python -m lidar_processing.scan ... --pc-resolution 0.25 --occ-voxel-size 1.0`

@@ -77,6 +77,12 @@ python stage5_plot_processing.py outputs/registration/merged_scans.laz \
 Runs outlier filter -> SMRF -> HAG -> vegetation classes, saving a .laz with
 all extra dims plus `HeightAboveGround`.
 
-## Verification log
+## Tests
 
-`tests/CHECKLOG.md` records what was run and the actual results.
+```bash
+python -m unittest discover -s tests -v
+```
+
+Stdlib `unittest` only (no extra packages); all tests use synthetic data and
+never touch the input E57 files. `tests/CHECKLOG.md` records what was run and
+the actual results.
