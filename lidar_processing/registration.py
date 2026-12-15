@@ -128,7 +128,7 @@ def select_target(
 def _write_temp_laz(path: str, xyz: np.ndarray) -> None:
     import laspy
 
-    header = laspy.LasHeader(point_format=0, version="1.2")
+    header = laspy.LasHeader(point_format=0, version="1.4")
     header.scales = np.array([0.001, 0.001, 0.001])
     header.offsets = xyz.min(axis=0)
     las = laspy.LasData(header)

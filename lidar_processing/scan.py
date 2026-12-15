@@ -157,7 +157,7 @@ def save_laz(
     LAS classification."""
     import laspy
 
-    header = laspy.LasHeader(point_format=3, version="1.2")
+    header = laspy.LasHeader(point_format=3, version="1.4")
     header.scales = np.array([0.001, 0.001, 0.001])
     header.offsets = xyz.min(axis=0)
     las = laspy.LasData(header)

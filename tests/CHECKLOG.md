@@ -77,6 +77,10 @@
   (consistent with scanner-co-registered scans). Repo docs now use
   `python stageN_*.py` entry scripts and reference no user paths or gitignored
   files.
+- 2026-12-14: Switched all .laz writers (scan.save_laz, registration temp
+  writer) from LAS 1.2 to LAS 1.4 (point format 3, valid in 1.4). Verified:
+  roundtrip write/read reports version 1.4 with extra dims intact; stage 1
+  re-run on the project E57 produces LAS 1.4 outputs for all 5 scans.
 - 2026-12-14: Section 1 per-scan pipeline ran end-to-end on the project E57
   input (read-only) via
   `python -m lidar_processing.scan ... --pc-resolution 0.25 --occ-voxel-size 1.0`
