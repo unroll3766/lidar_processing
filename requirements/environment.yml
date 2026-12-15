@@ -1,0 +1,13 @@
+name: lidar_processing
+channels:
+  - conda-forge
+dependencies:
+  - python=3.13
+  - numpy
+  - pdal            # PDAL CLI (ICP, classification filters, E57 I/O)
+  - python-pdal     # PDAL Python bindings
+  - laspy           # LAS/LAZ point cloud I/O
+  - lazrs-python    # LAZ compression backend for laspy
+  - pip
+  - pip:
+      - octomap-python
