@@ -1,32 +1,29 @@
 # lidar_processing
 
 LiDAR processing pipeline from E57 (see `lidar_processing_notes.md` and
-`CHECKLIST.md`). All stages run with the project conda env:
+`CHECKLIST.md`). Set up the environment once:
 
 ```bash
-conda env create -f requirements/environment.yml   # once
+conda env create -f requirements/environment.yml
 conda activate lidar_processing
-PY=/home/theo/miniconda3/envs/lidar_processing/bin/python
 ```
 
-`data/` is read-only input (gitignored). All outputs go to an `--out-dir` of
-your choice. Production defaults are 0.01 m downsample / 0.10 m voxels; the
-examples below use the faster dev values 0.25 m / 1.0 m (see `AGENTS.md`).
+Input E57 files are read-only. All outputs go to an `--out-dir` of your choice.
+Production defaults are 0.01 m downsample / 0.10 m voxels; the examples below
+use the faster dev values 0.25 m / 1.0 m (see `AGENTS.md`).
 
 ## Stage 1 — per scan position
 
-Reads one E57, assigns a UID, voxel-downsamples, builds the OctoMap occlusion
-grid, and writes `{uid}_downsampled.laz`, `{uid}_voxel_grid.npz`,
-`{uid}_summary.json`:
+Reads one E57, automatically detects every scan position it contains (via
+pye57), assigns each a UID, voxel-downsamples, builds the OctoMap occlusion
+grid from the scanner pose, and writes `{uid}_downsampled.laz`,
+`{uid}_voxel_grid.npz`, `{uid}_summary.json` per scan, plus one
+`<input>_summary.json` listing all scan positions:
 
 ```bash
-$PY -m lidar_processing.scan data/Jasper_Plot_71_separate.e57 \
-    --out-dir outputs/scans --uid scan_001 \
+python stage1_scan.py input.e57 --out-dir outputs/scans \
     --pc-resolution 0.25 --occ-voxel-size 1.0
 ```
-
-Repeat per scan position (one `--uid` each); all outputs land in the same
-`--out-dir`.
 
 ## Stage 2 — scan-scan registration
 
@@ -38,7 +35,7 @@ voxel-grid agreement), and writes `{uid}_coarse_registration.npy`,
 `registration_summary.json`:
 
 ```bash
-$PY -m lidar_processing.registration --scans-dir outputs/scans \
+python stage2_registration.py --scans-dir outputs/scans \
     --out-dir outputs/registration \
     --pc-resolution 0.25 --occ-voxel-size 1.0 --shared-voxel 1.0 \
     --icp-resolution 1.0
@@ -50,7 +47,7 @@ Plots are listed in a manifest JSON
 (`[{"uid", "year", "path", "center": [x, y, z]}, ...]`):
 
 ```bash
-$PY -m lidar_processing.plots --manifest plots.json --out-dir outputs/plots \
+python stage3_plots.py --manifest plots.json --out-dir outputs/plots \
     --shape rectangle --size 30 --icp-resolution 0.5
 ```
 
@@ -60,10 +57,10 @@ Writes `plot_{uid}_{target_year}_{anchor_year}_registration.npy` and
 ## Stage 4 — ALS registration
 
 ```bash
-$PY -m lidar_processing.als --als als.laz --als-uid ALS_2021 \
+python stage4_als.py --als als.laz --als-uid ALS_2021 \
     --als-date 2021-06-01 --tls-manifest tls.json \
     --out-dir outputs/als --icp-resolution 1.0 \
-    --apply-to outputs/plots/plot_2021_registered.laz ...
+    --apply-to outputs/plots/plot_2021_registered.laz
 ```
 
 Picks the temporally closest TLS (tie -> later), saves inverted
@@ -73,13 +70,13 @@ inverted fine matrix to the given TLS plots.
 ## Stage 5 — plot processing
 
 ```bash
-$PY -m lidar_processing.plot_processing outputs/registration/merged_scans.laz \
+python stage5_plot_processing.py outputs/registration/merged_scans.laz \
     --out outputs/final.laz --smrf-cell 2.0 --veg-threshold 2.0
 ```
 
 Runs outlier filter -> SMRF -> HAG -> vegetation classes, saving a .laz with
 all extra dims plus `HeightAboveGround`.
 
-## Tests / verification log
+## Verification log
 
 `tests/CHECKLOG.md` records what was run and the actual results.

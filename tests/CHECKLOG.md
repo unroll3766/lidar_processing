@@ -61,11 +61,24 @@
 - 2026-12-14: Adversarial pass: added int64-overflow guards to voxel key
   linearization in scan.voxel_downsample and registration._voxel_keys (20 km
   at 0.01 m silently overflowed before); unit checks pass for guard, crop_plot
-  bad shape, closest_tls tie->later, voxel_downsample uniqueness. data/ added
-  to .gitignore (verified with git check-ignore). S2 smoke re-run exit 0.
+  bad shape, closest_tls tie->later, voxel_downsample uniqueness. Input data
+  dir added to .gitignore (verified with git check-ignore). S2 smoke re-run exit 0.
   E57 md5 unchanged.
-- 2026-12-14: Section 1 per-scan pipeline ran end-to-end on
-  `data/Jasper_Plot_71_separate.e57` (read-only) via
+- 2026-12-14: Stage 1 reworked per review: pye57 (pip) reads E57 per scan
+  position instead of PDAL (which merges scans). The project E57 contains 5
+  scan positions (confirmed via scan_count); pye57 returns local-frame points,
+  so the scan pose (rotation+translation from ScanHeader) is applied to get
+  global coords. `python stage1_scan.py <e57> --out-dir ...` auto-assigns UIDs
+  (<stem>_scan_NNN), uses the scanner pose as occlusion sensor origin, and
+  processes all scans in one run: 5 scans, 6.6-8.4M pts each, global bboxes,
+  occupied+empty voxels, extra dims preserved, zero OctoMap warnings. Stage 2
+  re-run on the 5 real scans via `python stage2_registration.py`: anchor
+  scan_001, all 4 targets registered, centroid corrections 0.04-0.14 m
+  (consistent with scanner-co-registered scans). Repo docs now use
+  `python stageN_*.py` entry scripts and reference no user paths or gitignored
+  files.
+- 2026-12-14: Section 1 per-scan pipeline ran end-to-end on the project E57
+  input (read-only) via
   `python -m lidar_processing.scan ... --pc-resolution 0.25 --occ-voxel-size 1.0`
   (dev-speed resolutions): 36,407,450 pts -> 359,605 downsampled; voxel grid
   22,116 occupied + 38,583 empty at 1.0 m; outputs `.laz`/`.npz`/summary JSON

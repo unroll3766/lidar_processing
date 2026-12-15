@@ -348,7 +348,12 @@ def main(argv: list[str] | None = None) -> int:
         uid = laz_path.name.removesuffix("_downsampled.laz")
         xyz, extra = read_laz_xyz(laz_path)
         grid = load_voxel_grid(args.scans_dir / f"{uid}_voxel_grid.npz")
-        scans[uid] = {"xyz": xyz, "extra": extra, "grid": grid, "position": xyz.mean(axis=0)}
+        summary_path = args.scans_dir / f"{uid}_summary.json"
+        if summary_path.exists():
+            position = np.asarray(json.loads(summary_path.read_text())["position"], dtype=np.float64)
+        else:
+            position = xyz.mean(axis=0)
+        scans[uid] = {"xyz": xyz, "extra": extra, "grid": grid, "position": position}
     if not scans:
         print(f"no *_downsampled.laz found in {args.scans_dir}", file=sys.stderr)
         return 1

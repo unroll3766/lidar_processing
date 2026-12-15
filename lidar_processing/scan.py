@@ -1,17 +1,23 @@
-"""Per-scan-position processing: UID assignment, voxel downsampling, and the
-OctoMap occlusion grid (occupied / empty / unknown voxels).
+"""Stage 1: per-scan-position processing.
 
-Run as a module to process one E57 scan:
+A single E57 can contain multiple scan positions; this module enumerates them
+with pye57 (never assume a count), auto-assigns a UID per scan position, and
+for each scan: voxel-downsamples, builds the OctoMap occlusion grid from the
+scanner pose, and saves the voxel grid plus the downsampled cloud.
 
-    python -m lidar_processing.scan <e57_path> --out-dir <dir> [--uid <uid>]
-        [--pc-resolution 0.01] [--occ-voxel-size 0.10]
+Run as a script over one E57 (all scan positions are processed):
+
+    python stage1_scan.py <input.e57> --out-dir <dir>
+        [--pc-resolution 0.01] [--occ-voxel-size 0.10] [--uid-prefix <prefix>]
+
+Writes per scan: {uid}_downsampled.laz, {uid}_voxel_grid.npz, {uid}_summary.json,
+plus one <e57>_summary.json listing every scan position and its UID.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
-import uuid
 from pathlib import Path
 
 import numpy as np
@@ -19,30 +25,51 @@ import numpy as np
 DEFAULT_PC_RESOLUTION = 0.01
 DEFAULT_OCC_VOXEL_SIZE = 0.10
 
+# pye57 read_scan_raw field -> output extra dim name
+RAW_FIELD_MAP = {
+    "intensity": "Intensity",
+    "colorRed": "Red",
+    "colorGreen": "Green",
+    "colorBlue": "Blue",
+    "rowIndex": "RowIndex",
+    "columnIndex": "ColumnIndex",
+}
 
-def assign_uid(uid: str | None = None) -> str:
-    """Return the given UID, or generate a new UUID4 hex string."""
-    return uid if uid else uuid.uuid4().hex
 
+def read_e57_scans(path: str | Path, uid_prefix: str | None = None) -> list[dict]:
+    """Read every scan position in an E57 with pye57.
 
-def read_e57(path: str | Path) -> tuple[np.ndarray, dict[str, np.ndarray]]:
-    """Read an E57 file with PDAL.
-
-    Returns (xyz, extra_dims): xyz is an (N, 3) float64 array and extra_dims
-    maps every non-coordinate E57 dimension name to its (N,) array.
+    Returns a list of {"index", "uid", "position", "xyz", "extra"} dicts.
+    The UID is auto-assigned as <uid_prefix>_scan_<index:03d>; position is the
+    scanner pose translation (the true sensor origin).
     """
-    import pdal
+    import pye57
 
-    pipeline = pdal.Reader.e57(filename=str(path)).pipeline()
-    pipeline.execute()
-    points = pipeline.arrays[0]
-    xyz = np.column_stack([points["X"], points["Y"], points["Z"]]).astype(np.float64)
-    extra = {
-        name: np.asarray(points[name])
-        for name in points.dtype.names
-        if name not in ("X", "Y", "Z")
-    }
-    return xyz, extra
+    e57 = pye57.E57(str(path))
+    headers = pye57.ScanHeader.from_data3d(e57.data3d)
+    prefix = uid_prefix or Path(path).stem
+    scans = []
+    for i in range(e57.scan_count):
+        raw = e57.read_scan_raw(i)
+        valid = np.asarray(raw["cartesianInvalidState"]) == 0
+        # pye57 returns points in the scan's local Cartesian frame; apply the
+        # scan pose (rotation + translation) to get global coordinates.
+        rotation = np.asarray(headers[i].rotation_matrix, dtype=np.float64)
+        translation = np.asarray(headers[i].translation, dtype=np.float64)
+        local = np.column_stack(
+            [np.asarray(raw[k], dtype=np.float64)[valid] for k in ("cartesianX", "cartesianY", "cartesianZ")]
+        )
+        xyz = (rotation @ local.T).T + translation
+        extra = {name: np.asarray(raw[field])[valid] for field, name in RAW_FIELD_MAP.items()}
+        scans.append({
+            "index": i,
+            "uid": f"{prefix}_scan_{i:03d}",
+            "position": translation,
+            "xyz": xyz,
+            "extra": extra,
+        })
+    e57.close()
+    return scans
 
 
 def voxel_downsample(
@@ -144,30 +171,26 @@ def save_laz(
 
 
 def process_scan(
-    e57_path: str | Path,
+    scan: dict,
     out_dir: str | Path,
-    uid: str | None = None,
     pc_resolution: float = DEFAULT_PC_RESOLUTION,
     occ_voxel_size: float = DEFAULT_OCC_VOXEL_SIZE,
-    sensor_origin: np.ndarray | None = None,
 ) -> dict:
-    """Run the full per-scan-position pipeline for one E57 scan and write
-    outputs to out_dir. Returns a summary dict. The input file is only read."""
-    uid = assign_uid(uid)
+    """Run the per-scan pipeline for one scan-position dict from read_e57_scans
+    and write outputs to out_dir. Returns a summary dict."""
+    uid = scan["uid"]
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    print(f"[{uid}] reading {e57_path}", file=sys.stderr)
-    xyz, extra = read_e57(e57_path)
+    xyz = scan["xyz"]
 
     print(f"[{uid}] voxel downsample {len(xyz)} pts at {pc_resolution} m", file=sys.stderr)
     xyz_ds, keep = voxel_downsample(xyz, pc_resolution)
-    extra_ds = {name: values[keep] for name, values in extra.items()}
+    extra_ds = {name: values[keep] for name, values in scan["extra"].items()}
     save_laz(out_dir / f"{uid}_downsampled.laz", xyz_ds, extra_ds)
 
     print(f"[{uid}] occlusion grid at {occ_voxel_size} m voxels", file=sys.stderr)
     xyz_occ, _ = voxel_downsample(xyz, occ_voxel_size)
-    occupied, empty = occlusion_grid(xyz_occ, occ_voxel_size, sensor_origin)
+    occupied, empty = occlusion_grid(xyz_occ, occ_voxel_size, sensor_origin=scan["position"])
     bbox_min = np.floor(xyz_ds.min(axis=0) / occ_voxel_size) * occ_voxel_size
     bbox_max = np.ceil(xyz_ds.max(axis=0) / occ_voxel_size) * occ_voxel_size
     save_voxel_grid(
@@ -176,7 +199,8 @@ def process_scan(
 
     summary = {
         "uid": uid,
-        "input": str(e57_path),
+        "scan_index": scan["index"],
+        "position": scan["position"].tolist(),
         "n_points": int(len(xyz)),
         "n_downsampled": int(len(xyz_ds)),
         "n_occupied_voxels": int(len(occupied)),
@@ -190,22 +214,50 @@ def process_scan(
     return summary
 
 
+def process_e57(
+    e57_path: str | Path,
+    out_dir: str | Path,
+    pc_resolution: float = DEFAULT_PC_RESOLUTION,
+    occ_voxel_size: float = DEFAULT_OCC_VOXEL_SIZE,
+    uid_prefix: str | None = None,
+) -> dict:
+    """Process every scan position in an E57. The input file is only read."""
+    print(f"reading scan positions from {e57_path}", file=sys.stderr)
+    scans = read_e57_scans(e57_path, uid_prefix=uid_prefix)
+    print(f"found {len(scans)} scan position(s)", file=sys.stderr)
+    summaries = [
+        process_scan(scan, out_dir, pc_resolution=pc_resolution, occ_voxel_size=occ_voxel_size)
+        for scan in scans
+    ]
+    e57_summary = {
+        "input": str(e57_path),
+        "n_scan_positions": len(scans),
+        "scans": summaries,
+        "pc_resolution": pc_resolution,
+        "occ_voxel_size": occ_voxel_size,
+    }
+    (Path(out_dir) / f"{Path(e57_path).stem}_summary.json").write_text(
+        json.dumps(e57_summary, indent=2) + "\n"
+    )
+    return e57_summary
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("e57_path", type=Path)
     parser.add_argument("--out-dir", type=Path, required=True)
-    parser.add_argument("--uid", default=None)
     parser.add_argument("--pc-resolution", type=float, default=DEFAULT_PC_RESOLUTION)
     parser.add_argument("--occ-voxel-size", type=float, default=DEFAULT_OCC_VOXEL_SIZE)
+    parser.add_argument("--uid-prefix", default=None)
     args = parser.parse_args(argv)
-    summary = process_scan(
+    summary = process_e57(
         args.e57_path,
         args.out_dir,
-        uid=args.uid,
         pc_resolution=args.pc_resolution,
         occ_voxel_size=args.occ_voxel_size,
+        uid_prefix=args.uid_prefix,
     )
-    print(json.dumps(summary))
+    print(json.dumps({k: v for k, v in summary.items() if k != "scans"}))
     return 0
 
 

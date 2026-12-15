@@ -11,3 +11,4 @@ dependencies:
   - pip
   - pip:
       - octomap-python
+      - pye57  # E57 reading with per-scan-position access (PDAL merges scans)
